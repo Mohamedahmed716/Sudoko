@@ -7,6 +7,7 @@ public class SolveResponse {
     private boolean arcConsistent;
     private int[][] solvedBoard;
     private List<SolveStep> steps;
+    private List<SolveStep> arcLog = new java.util.ArrayList<>();
     private long timeMs;
     private String message;
 
@@ -30,6 +31,8 @@ public class SolveResponse {
     public void setSolvedBoard(int[][] solvedBoard) { this.solvedBoard = solvedBoard; }
     public List<SolveStep> getSteps() { return steps; }
     public void setSteps(List<SolveStep> steps) { this.steps = steps; }
+    public List<SolveStep> getArcLog() { return arcLog; }
+    public void setArcLog(List<SolveStep> arcLog) { this.arcLog = arcLog; }
     public long getTimeMs() { return timeMs; }
     public void setTimeMs(long timeMs) { this.timeMs = timeMs; }
     public String getMessage() { return message; }

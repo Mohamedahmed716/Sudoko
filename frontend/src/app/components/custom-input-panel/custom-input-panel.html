@@ -10,7 +10,6 @@
       <button type="button" class="btn primary" (click)="onValidateAndSolve()">Validate & Solve</button>
     </div>
 
-    <!-- TODO: Member 2 - show validation result / error message here -->
     @if (validationMessage) {
       <div class="status-box" [class.valid]="isBoardValid === true" [class.invalid]="isBoardValid === false">
         {{ validationMessage }}

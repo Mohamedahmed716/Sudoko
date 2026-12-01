@@ -11,7 +11,10 @@ public class SolveStep {
     private int removedValue;
     private int assignedValue; // 0 if not assigned yet
     private List<Integer> remainingDomain;
-    private String action; // "REVISE" or "ASSIGN"
+    private String action; // ARC_CHECK, REVISE, ASSIGN, GUESS, or BACKTRACK
+    private boolean domainChanged;
+    private List<Integer> removedValues = new java.util.ArrayList<>();
+    private List<Arc> addedArcs = new java.util.ArrayList<>();
 
     public SolveStep() {}
 
@@ -26,6 +29,18 @@ public class SolveStep {
         this.assignedValue = assignedValue;
         this.remainingDomain = remainingDomain;
         this.action = action;
+    }
+
+    public static SolveStep arcCheck(int row, int col, int neighborRow, int neighborCol,
+                                     boolean domainChanged, List<Integer> removedValues,
+                                     List<Integer> remainingDomain,
+                                     List<Arc> addedArcs) {
+        SolveStep step = new SolveStep(row, col, neighborRow, neighborCol, 0, 0,
+                remainingDomain, "ARC_CHECK");
+        step.domainChanged = domainChanged;
+        step.removedValues = removedValues;
+        step.addedArcs = addedArcs;
+        return step;
     }
 
     public int getRow() { return row; }
@@ -44,4 +59,10 @@ public class SolveStep {
     public void setRemainingDomain(List<Integer> remainingDomain) { this.remainingDomain = remainingDomain; }
     public String getAction() { return action; }
     public void setAction(String action) { this.action = action; }
+    public boolean isDomainChanged() { return domainChanged; }
+    public void setDomainChanged(boolean domainChanged) { this.domainChanged = domainChanged; }
+    public List<Integer> getRemovedValues() { return removedValues; }
+    public void setRemovedValues(List<Integer> removedValues) { this.removedValues = removedValues; }
+    public List<Arc> getAddedArcs() { return addedArcs; }
+    public void setAddedArcs(List<Arc> addedArcs) { this.addedArcs = addedArcs; }
 }

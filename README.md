@@ -1,58 +1,50 @@
 # Sudoku CSP Solver (Assignment 2 - Part B)
 
-Full-stack Sudoku CSP solver built with **Angular** (frontend) and **Spring Boot** (backend).
+Full-stack Sudoku constraint-satisfaction solver with an Angular frontend and Spring Boot backend.
 
-## How to Run
+## Features
 
-### 1. Backend (Spring Boot)
+- AC-3 domain propagation over Sudoku row, column, and box constraints.
+- Recursive backtracking when propagation reaches a stable state with empty cells. The solver chooses the unfilled cell with the smallest domain, tries a value, and runs AC-3 again under that choice.
+- Board validation for malformed boards, conflicting clues, and unsolvable inputs.
+- Random solvable puzzle generation with easy, intermediate, and hard clue-count bands. Puzzle uniqueness and exact solver effort are not guaranteed by the difficulty label.
+- Complete per-arc AC-3 log showing every checked arc, whether its source domain changed, removed values, the new domain, and arcs requeued as a result; the UI reveals the log in batches.
+- Animated solver timeline showing forced assignments, guesses, and backtracks.
+- Custom board input and an interactive play mode with move-conflict feedback.
+
+## Run the application
+
+### Backend
+
 ```bash
 cd backend
 mvn spring-boot:run
 ```
-Runs on `http://localhost:8080`.
 
-### 2. Frontend (Angular)
+The backend listens on `http://localhost:8080`.
+
+### Frontend
+
 ```bash
 cd frontend
-npm install
+npm ci
 npm start
 ```
-Runs on `http://localhost:4200`.
 
----
+The Angular development server listens on `http://localhost:4200`.
 
+In AI Solver mode, choose a difficulty, select **New Puzzle**, then **Solve with AC-3 + Backtracking**. Use Next Step or Auto Play to follow the trace. In Custom Board mode, enter clues and choose **Validate & Solve**.
 
-### Member 2 (To Do)
-All places for Member 2 are marked with `// TODO: Member 2` and currently have stub returns so the project compiles.
+## Report files
 
-#### 1. Backend: `backend/src/main/java/com/sudoku/service/BacktrackingService.java`
-Fill in the 4 methods:
-- `isValidPlacement(int[][] board, int row, int col, int num)`: Check if `num` is valid in `row`, `col`, and the 3x3 box.
-- `solveWithBacktracking(int[][] board)`: Recursive backtracking solver (also used by AC-3 as fallback on hard puzzles).
-- `isSolvable(int[][] board)`: Validate that the initial board has no rule violations and can be solved with backtracking.
-- `generatePuzzle(String difficulty)`: Generate a random solvable board using backtracking (replace the preset shuffler for `easy`, `intermediate`, `hard`) and differentiate difficulty levels:
-  - **By number of given clues (cells removed):**
-    - `easy`: ~36–45 givens (~36–45 empty cells)
-    - `intermediate`: ~28–35 givens (~46–53 empty cells)
-    - `hard`: ~22–27 givens (~54–59 empty cells)
-  - **By CSP solver behavior (AC-3 vs. Backtracking):**
-    - `easy`: Solved 100% by AC-3 alone (`0` backtracking calls).
-    - `intermediate`: AC-3 reduces domains and fills some cells, then needs light backtracking to finish.
-    - `hard`: AC-3 makes little or no progress, requiring heavy backtracking fallback.
-  - *(Optional)* Verify uniqueness when removing cells so the generated puzzle has a single valid solution.
+- `REPORT.md`: editable Markdown version.
+- `report.tex`: LaTeX source.
+- `output/pdf/Assignment_2_Part_B_Report.pdf`: compiled report with measured sample runs, decision traces, and timing comparison.
 
-#### 2. Frontend: `frontend/src/app/app.ts`
-Fill in the 2 stub methods for Mode 2:
-- `handleCustomBoardInput(row, col, num)`: Update `board[row][col]` and `initialBoard[row][col]` when the user types/clicks a number in Mode 2.
-- `validateAndSolveCustomBoard()`: Call `this.sudokuService.validateBoard(this.board)`. If valid, run `this.solveWithAc3()`; otherwise show an error message in `this.validationMessage` (`this.isBoardValid = false`).
+Compile the PDF from the project root with:
 
-#### 3. Frontend (Optional UI polish):
-- `frontend/src/app/components/custom-input-panel/custom-input-panel.ts`
-- `frontend/src/app/components/custom-input-panel/custom-input-panel.html`
-Add any extra status banners or UI for Mode 2.
-
-#### 4. Report:
-- Write the lab report covering:
-  - Sample runs and their corresponding Arc consistency trees.
-  - Comparison between different initial boards (`easy`, `intermediate`, `hard`) and the time needed to solve them.
-  - Data structures and algorithms used, assumptions/details, and any extra work (such as the interactive Play Mode).
+```bash
+mkdir -p output/pdf
+pdflatex -interaction=nonstopmode -halt-on-error \
+  -jobname=Assignment_2_Part_B_Report -output-directory=output/pdf report.tex
+```

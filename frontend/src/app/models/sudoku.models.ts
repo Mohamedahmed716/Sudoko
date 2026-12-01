@@ -1,6 +1,13 @@
 export type GameMode = 'ai-solve' | 'custom-input' | 'interactive';
 export type Difficulty = 'easy' | 'intermediate' | 'hard';
 
+export interface SolverArc {
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+}
+
 export interface SolveStep {
   row: number;
   col: number;
@@ -9,7 +16,10 @@ export interface SolveStep {
   removedValue: number;
   assignedValue: number;
   remainingDomain: number[];
-  action: 'REVISE' | 'ASSIGN';
+  domainChanged: boolean;
+  removedValues: number[];
+  addedArcs: SolverArc[];
+  action: 'ARC_CHECK' | 'REVISE' | 'ASSIGN' | 'GUESS' | 'BACKTRACK';
 }
 
 export interface SolveResponse {
@@ -17,6 +27,7 @@ export interface SolveResponse {
   arcConsistent: boolean;
   solvedBoard: number[][];
   steps: SolveStep[];
+  arcLog?: SolveStep[];
   timeMs: number;
   message: string;
 }

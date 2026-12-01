@@ -88,9 +88,9 @@
     <aside class="side-panel">
       @if (mode === 'ai-solve') {
         <div class="panel-card">
-          <h3>AC-3 Solver Controls</h3>
+          <h3>AC-3 + Backtracking Solver</h3>
           <div class="controls-grid">
-            <button type="button" class="btn primary" (click)="solveWithAc3()">Solve with AC-3</button>
+            <button type="button" class="btn primary" (click)="solveWithAc3()">Solve with AC-3 + Backtracking</button>
             <button type="button" class="btn secondary" (click)="resetBoard()">Reset</button>
             @if (hasAttemptedSolve) {
               <button
@@ -123,7 +123,7 @@
               <span class="stat-value">{{ solveTimeMs !== null ? solveTimeMs + ' ms' : '--' }}</span>
             </div>
             <div class="stat-box">
-              <span class="stat-label">AC-3 Steps</span>
+              <span class="stat-label">Solver Steps</span>
               <span class="stat-value">{{ currentStepIndex }} / {{ steps.length }}</span>
             </div>
           </div>
@@ -134,19 +134,34 @@
         </div>
 
         <div class="panel-card trace-card">
-          <h3>Arc Consistency Trace</h3>
+          <h3>Solver Timeline</h3>
           <div class="trace-list">
             @if (steps.length === 0) {
-              <p class="empty-trace">Click "Solve with AC-3" to view domain reductions and assignments.</p>
+              <p class="empty-trace">Run the solver to see each checked arc, its resulting domain, and arcs added to the queue.</p>
             }
             @for (step of steps.slice(0, currentStepIndex).slice(-30).reverse(); track $index) {
-              <div class="trace-item" [class.assign]="step.action === 'ASSIGN'">
+              <div class="trace-item" [class.assign]="step.action === 'ASSIGN' || step.action === 'GUESS'" [class.backtrack]="step.action === 'BACKTRACK'">
                 <span class="badge">{{ step.action }}</span>
                 <span>
-                  ({{ step.row + 1 }},{{ step.col + 1 }})
-                  @if (step.action === 'REVISE') {
+                  @if (step.action === 'ARC_CHECK') {
+                    Arc ({{ step.row + 1 }},{{ step.col + 1 }}) → ({{ step.neighborRow + 1 }},{{ step.neighborCol + 1 }}):
+                    {{ step.domainChanged ? 'domain changed' : 'no domain change' }} to [{{ step.remainingDomain.join(', ') }}].
+                    @if (step.addedArcs.length > 0) {
+                      Added arcs:
+                      @for (arc of step.addedArcs; track $index) {
+                        ({{ arc.r1 + 1 }},{{ arc.c1 + 1 }})→({{ arc.r2 + 1 }},{{ arc.c2 + 1 }})@if (!$last) {, }
+                      }
+                    } @else {
+                      No arcs added.
+                    }
+                  } @else if (step.action === 'REVISE') {
+                    ({{ step.row + 1 }},{{ step.col + 1 }})
                     removed {{ step.removedValue }} (arc from {{ step.neighborRow + 1 }},{{ step.neighborCol + 1 }})
+                  } @else if (step.action === 'BACKTRACK') {
+                    ({{ step.row + 1 }},{{ step.col + 1 }})
+                    rejected {{ step.removedValue }} and restored this cell's candidates
                   } @else {
+                    ({{ step.row + 1 }},{{ step.col + 1 }})
                     assigned <strong>{{ step.assignedValue }}</strong>
                   }
                 </span>
@@ -154,6 +169,36 @@
             }
           </div>
         </div>
+
+        @if (hasAttemptedSolve) {
+          <div class="panel-card trace-card">
+            <h3>Complete AC-3 Arc Log</h3>
+            <p class="empty-trace">{{ arcLog.length }} arcs checked across all search branches. Showing {{ displayedArcLogCount }}.</p>
+            <div class="trace-list">
+              @for (check of arcLog.slice(0, arcLogVisibleCount); track $index) {
+                <div class="trace-item">
+                  <span class="badge">ARC_CHECK</span>
+                  <span>
+                    ({{ check.row + 1 }},{{ check.col + 1 }}) → ({{ check.neighborRow + 1 }},{{ check.neighborCol + 1 }}):
+                    {{ check.domainChanged ? 'domain changed; removed [' + check.removedValues.join(', ') + ']' : 'no domain change' }};
+                    new domain [{{ check.remainingDomain.join(', ') }}].
+                    @if (check.addedArcs.length > 0) {
+                      Requeued
+                      @for (arc of check.addedArcs; track $index) {
+                        ({{ arc.r1 + 1 }},{{ arc.c1 + 1 }}) → ({{ arc.r2 + 1 }},{{ arc.c2 + 1 }})@if (!$last) {, }
+                      }
+                    } @else {
+                      No arcs added.
+                    }
+                  </span>
+                </div>
+              }
+            </div>
+            @if (arcLogVisibleCount < arcLog.length) {
+              <button type="button" class="btn secondary" (click)="showMoreArcLog()">Show next 100 arc checks</button>
+            }
+          </div>
+        }
       } @else {
         <app-custom-input-panel
           [mode]="mode"
