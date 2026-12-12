@@ -41,6 +41,8 @@ export class App implements OnInit, OnDestroy {
   validationMessage = '';
   isBoardValid: boolean | null = null;
   mistakes = 0;
+  isPreparingPlaySolution = false;
+  private puzzleLoadId = 0;
 
   digits = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -80,27 +82,69 @@ export class App implements OnInit, OnDestroy {
   }
 
   loadNewPuzzle(): void {
+    const loadId = ++this.puzzleLoadId;
     this.stopPlayback();
     this.steps = [];
     this.arcLog = [];
     this.arcLogVisibleCount = 100;
+    this.solvedBoard = null;
     this.hasAttemptedSolve = false;
     this.currentStepIndex = 0;
     this.solveTimeMs = null;
     this.solverMessage = '';
+    this.validationMessage = '';
+    this.isBoardValid = null;
     this.activeAc3Cell = null;
     this.mistakes = 0;
+    this.isPreparingPlaySolution = this.mode === 'interactive';
     this.resetConflicts();
 
     this.sudokuService.generatePuzzle(this.difficulty).subscribe({
       next: (grid) => {
+        if (loadId !== this.puzzleLoadId) return;
         this.initialBoard = this.copyGrid(grid);
         this.board = this.copyGrid(grid);
         this.initDomainsFromBoard(this.board);
         this.cdr.detectChanges();
+
+        if (this.mode === 'interactive') {
+          this.solveAndStorePlayBoard(grid, loadId);
+        }
       },
       error: () => {
+        if (loadId !== this.puzzleLoadId) return;
+        this.isPreparingPlaySolution = false;
         this.solverMessage = 'Could not reach backend on localhost:8080.';
+        if (this.mode === 'interactive') {
+          this.validationMessage = 'Could not reach backend on localhost:8080.';
+          this.isBoardValid = false;
+        }
+        this.cdr.detectChanges();
+      }
+    });
+  }
+
+  private solveAndStorePlayBoard(grid: number[][], loadId: number): void {
+    this.isPreparingPlaySolution = true;
+    this.sudokuService.solveWithAc3(grid).subscribe({
+      next: (res) => {
+        if (loadId !== this.puzzleLoadId) return;
+        this.isPreparingPlaySolution = false;
+        if (res.solved && res.solvedBoard) {
+          this.solvedBoard = this.copyGrid(res.solvedBoard);
+        } else {
+          this.solvedBoard = null;
+          this.validationMessage = 'Could not compute the final solution for this puzzle.';
+          this.isBoardValid = false;
+        }
+        this.cdr.detectChanges();
+      },
+      error: () => {
+        if (loadId !== this.puzzleLoadId) return;
+        this.isPreparingPlaySolution = false;
+        this.solvedBoard = null;
+        this.validationMessage = 'Could not compute the final solution with the backend.';
+        this.isBoardValid = false;
         this.cdr.detectChanges();
       }
     });
@@ -258,10 +302,13 @@ export class App implements OnInit, OnDestroy {
   }
 
   clearBoard(): void {
+    this.puzzleLoadId++;
+    this.isPreparingPlaySolution = false;
     this.initEmptyGrid();
     this.steps = [];
     this.arcLog = [];
     this.arcLogVisibleCount = 100;
+    this.solvedBoard = null;
     this.currentStepIndex = 0;
     this.solveTimeMs = null;
     this.validationMessage = '';
@@ -318,14 +365,25 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
-    // Validate each move against the board constraints, independent of which solution search found.
-    this.sudokuService.checkMove(this.board, row, col, num).subscribe({
+    if (this.isPreparingPlaySolution || !this.solvedBoard) {
+      this.validationMessage = 'Preparing puzzle solution, please wait a moment.';
+      this.isBoardValid = null;
+      this.cdr.detectChanges();
+      return;
+    }
+
+    const loadId = this.puzzleLoadId;
+
+    // Validate each move against the stored final solution.
+    this.sudokuService.checkMove(this.board, row, col, num, this.solvedBoard).subscribe({
       next: (res) => {
+        if (loadId !== this.puzzleLoadId) return;
         this.board[row][col] = num;
         if (!res.valid) {
           this.conflictCells[row][col] = true;
           this.mistakes++;
-          this.validationMessage = res.conflictReason || 'Constraint violation!';
+          this.initDomainsFromBoard(this.board);
+          this.validationMessage = res.conflictReason || 'Move contradicts the final solution!';
           this.isBoardValid = false;
         } else {
           this.conflictCells[row][col] = false;
@@ -341,6 +399,7 @@ export class App implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       },
       error: () => {
+        if (loadId !== this.puzzleLoadId) return;
         this.validationMessage = 'Could not check move with backend.';
         this.isBoardValid = false;
         this.cdr.detectChanges();
@@ -352,6 +411,9 @@ export class App implements OnInit, OnDestroy {
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 9; c++) {
         if (this.board[r][c] === 0 || this.conflictCells[r][c]) {
+          return false;
+        }
+        if (this.solvedBoard && this.board[r][c] !== this.solvedBoard[r][c]) {
           return false;
         }
       }
@@ -384,14 +446,14 @@ export class App implements OnInit, OnDestroy {
   private getValidCandidates(grid: number[][], row: number, col: number): number[] {
     const used = new Set<number>();
     for (let i = 0; i < 9; i++) {
-      if (grid[row][i] !== 0) used.add(grid[row][i]);
-      if (grid[i][col] !== 0) used.add(grid[i][col]);
+      if (grid[row][i] !== 0 && !this.conflictCells?.[row]?.[i]) used.add(grid[row][i]);
+      if (grid[i][col] !== 0 && !this.conflictCells?.[i]?.[col]) used.add(grid[i][col]);
     }
     const boxR = Math.floor(row / 3) * 3;
     const boxC = Math.floor(col / 3) * 3;
     for (let r = boxR; r < boxR + 3; r++) {
       for (let c = boxC; c < boxC + 3; c++) {
-        if (grid[r][c] !== 0) used.add(grid[r][c]);
+        if (grid[r][c] !== 0 && !this.conflictCells?.[r]?.[c]) used.add(grid[r][c]);
       }
     }
     return [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((n) => !used.has(n));

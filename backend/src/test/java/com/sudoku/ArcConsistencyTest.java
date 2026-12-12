@@ -33,4 +33,37 @@ class ArcConsistencyTest {
         assertTrue(res1.getSteps().size() > 0);
         assertTrue(res2.getSteps().size() > 0);
     }
+
+    @Test
+    void checkMoveDetectsContradictionAgainstStoredSolution() {
+        BacktrackingService bt = new BacktrackingService();
+        ArcConsistencyService ac3 = new ArcConsistencyService(bt);
+
+        int[][] puzzle = bt.generatePuzzle("easy");
+        SolveResponse solved = ac3.solve(puzzle);
+        assertTrue(solved.isSolved());
+        int[][] solution = solved.getSolvedBoard();
+
+        // Find an empty cell in the puzzle
+        int targetRow = -1, targetCol = -1;
+        for (int r = 0; r < 9 && targetRow == -1; r++) {
+            for (int c = 0; c < 9; c++) {
+                if (puzzle[r][c] == 0) {
+                    targetRow = r;
+                    targetCol = c;
+                    break;
+                }
+            }
+        }
+        assertTrue(targetRow >= 0);
+
+        int correctValue = solution[targetRow][targetCol];
+        int wrongValue = correctValue == 9 ? 1 : correctValue + 1;
+
+        assertNull(bt.checkMoveConflict(puzzle, solution, targetRow, targetCol, correctValue));
+        String error = bt.checkMoveConflict(puzzle, solution, targetRow, targetCol, wrongValue);
+        assertNotNull(error);
+        assertTrue(error.toLowerCase().contains("contradicts the final solution"));
+        assertNull(bt.checkMoveConflict(puzzle, solution, targetRow, targetCol, 0));
+    }
 }

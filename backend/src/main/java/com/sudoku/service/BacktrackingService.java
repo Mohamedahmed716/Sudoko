@@ -151,4 +151,26 @@ public class BacktrackingService {
             if ((r != row || c != col) && board[r][c] == value) return "3x3 box already contains " + value + ".";
         return null;
     }
+
+    // check a user move against the stored final solution when available, falling back to board constraints
+    public String checkMoveConflict(int[][] board, int[][] solvedBoard, int row, int col, int value) {
+        if (value == 0) return null;
+        if (!isBoardShapeValid(board) || row < 0 || row > 8 || col < 0 || col > 8 || value < 1 || value > 9) {
+            return "Invalid board cell or value.";
+        }
+        if (solvedBoard != null) {
+            if (!isBoardShapeValid(solvedBoard) || solvedBoard[row][col] < 1 || solvedBoard[row][col] > 9) {
+                return "Invalid stored solution board.";
+            }
+            if (solvedBoard[row][col] == value) {
+                return null;
+            }
+            String directConflict = checkMoveConflict(board, row, col, value);
+            if (directConflict != null) {
+                return directConflict + " Contradicts the final solution.";
+            }
+            return "Incorrect value " + value + " at (" + (row + 1) + ", " + (col + 1) + "): contradicts the final solution.";
+        }
+        return checkMoveConflict(board, row, col, value);
+    }
 }
