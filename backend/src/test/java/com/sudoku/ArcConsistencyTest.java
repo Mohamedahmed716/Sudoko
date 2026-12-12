@@ -35,35 +35,47 @@ class ArcConsistencyTest {
     }
 
     @Test
-    void checkMoveDetectsContradictionAgainstStoredSolution() {
+    void checkMoveChecksDynamicSolvabilityAndSupportsMultipleSolutions() {
         BacktrackingService bt = new BacktrackingService();
-        ArcConsistencyService ac3 = new ArcConsistencyService(bt);
 
-        int[][] puzzle = bt.generatePuzzle("easy");
-        SolveResponse solved = ac3.solve(puzzle);
-        assertTrue(solved.isSolved());
-        int[][] solution = solved.getSolvedBoard();
+        // A board with two valid solutions differing on a 2x2 interchangeable pair of 1s and 2s:
+        // (0,0)/(0,1) and (3,0)/(3,1) can be either [1,2 / 2,1] or [2,1 / 1,2].
+        int[][] board = {
+                {0, 0, 3, 4, 5, 6, 7, 8, 9},
+                {4, 5, 6, 7, 8, 9, 1, 2, 3},
+                {7, 8, 9, 1, 2, 3, 4, 5, 6},
+                {0, 0, 4, 3, 6, 5, 8, 9, 7},
+                {3, 6, 5, 8, 9, 7, 2, 1, 4},
+                {8, 9, 7, 2, 1, 4, 3, 6, 5},
+                {5, 3, 1, 6, 4, 2, 9, 7, 8},
+                {6, 4, 2, 9, 7, 8, 5, 3, 1},
+                {9, 7, 8, 5, 3, 1, 6, 4, 2}
+        };
 
-        // Find an empty cell in the puzzle
-        int targetRow = -1, targetCol = -1;
-        for (int r = 0; r < 9 && targetRow == -1; r++) {
-            for (int c = 0; c < 9; c++) {
-                if (puzzle[r][c] == 0) {
-                    targetRow = r;
-                    targetCol = c;
-                    break;
-                }
-            }
-        }
-        assertTrue(targetRow >= 0);
+        // Both valid branches are accepted dynamically
+        assertNull(bt.checkMoveConflict(board, 0, 0, 1));
+        assertNull(bt.checkMoveConflict(board, 0, 0, 2));
 
-        int correctValue = solution[targetRow][targetCol];
-        int wrongValue = correctValue == 9 ? 1 : correctValue + 1;
+        // Direct constraint violation is caught
+        assertNotNull(bt.checkMoveConflict(board, 0, 0, 3));
 
-        assertNull(bt.checkMoveConflict(puzzle, solution, targetRow, targetCol, correctValue));
-        String error = bt.checkMoveConflict(puzzle, solution, targetRow, targetCol, wrongValue);
+        // Unique-solution puzzle: placing 1 at (0,2) has no immediate row/col/box conflict,
+        // yet leaves no valid final solution (the only valid value is 4).
+        int[][] noPeerConflictBoard = {
+                {5, 3, 0, 0, 7, 0, 0, 0, 0},
+                {6, 0, 0, 1, 9, 5, 0, 0, 0},
+                {0, 9, 8, 0, 0, 0, 0, 6, 0},
+                {8, 0, 0, 0, 6, 0, 0, 0, 3},
+                {4, 0, 0, 8, 0, 3, 0, 0, 1},
+                {7, 0, 0, 0, 2, 0, 0, 0, 6},
+                {0, 6, 0, 0, 0, 0, 2, 8, 0},
+                {0, 0, 0, 4, 1, 9, 0, 0, 5},
+                {0, 0, 0, 0, 8, 0, 0, 7, 9}
+        };
+        assertNull(bt.checkMoveConflict(noPeerConflictBoard, 0, 2, 4));
+        String error = bt.checkMoveConflict(noPeerConflictBoard, 0, 2, 1);
         assertNotNull(error);
-        assertTrue(error.toLowerCase().contains("contradicts the final solution"));
-        assertNull(bt.checkMoveConflict(puzzle, solution, targetRow, targetCol, 0));
+        assertTrue(error.toLowerCase().contains("leaves no valid solution"));
+        assertNull(bt.checkMoveConflict(noPeerConflictBoard, 0, 2, 0));
     }
 }

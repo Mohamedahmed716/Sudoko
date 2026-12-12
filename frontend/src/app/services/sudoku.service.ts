@@ -23,23 +23,7 @@ export class SudokuService {
     return this.http.post<ValidateResponse>(`${this.apiUrl}/validate`, { board });
   }
 
-  checkMove(
-    board: number[][],
-    row: number,
-    col: number,
-    value: number,
-    solvedBoard?: number[][] | null
-  ): Observable<MoveCheckResponse> {
-    const payload: {
-      board: number[][];
-      row: number;
-      col: number;
-      value: number;
-      solvedBoard?: number[][];
-    } = { board, row, col, value };
-    if (solvedBoard) {
-      payload.solvedBoard = solvedBoard;
-    }
-    return this.http.post<MoveCheckResponse>(`${this.apiUrl}/check-move`, payload);
+  checkMove(board: number[][], row: number, col: number, value: number): Observable<MoveCheckResponse> {
+    return this.http.post<MoveCheckResponse>(`${this.apiUrl}/check-move`, { board, row, col, value });
   }
 }

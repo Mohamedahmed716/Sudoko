@@ -38,7 +38,7 @@ public class SudokuController {
     @PostMapping("/check-move")
     public MoveCheckResponse checkMove(@RequestBody MoveCheckRequest request) {
         String conflict = backtrackingService.checkMoveConflict(
-                request.getBoard(), request.getSolvedBoard(), request.getRow(), request.getCol(), request.getValue());
+                request.getBoard(), request.getRow(), request.getCol(), request.getValue());
         if (conflict == null) {
             return new MoveCheckResponse(true, "");
         }
