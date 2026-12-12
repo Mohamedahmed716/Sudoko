@@ -127,4 +127,53 @@ describe('App', () => {
     expect(app.validationMessage).toBe('Board is invalid or unsolvable.');
     expect(app.hasAttemptedSolve).toBe(false);
   });
+
+  it('should display total arc checks when arcLog is truncated on very hard puzzles', () => {
+    const solved = createSolvedGrid();
+    sudokuServiceMock.validateBoard.mockReturnValue(
+      of({ valid: true, message: 'Board is valid and solvable.' })
+    );
+    sudokuServiceMock.solveWithAc3.mockReturnValue(
+      of({
+        solved: true,
+        arcConsistent: true,
+        solvedBoard: solved,
+        steps: [],
+        arcLog: [
+          {
+            row: 0,
+            col: 1,
+            neighborRow: 0,
+            neighborCol: 0,
+            removedValue: 0,
+            assignedValue: 0,
+            remainingDomain: [1, 2, 3],
+            domainChanged: false,
+            removedValues: [],
+            addedArcs: [],
+            action: 'ARC_CHECK',
+          },
+        ],
+        totalArcChecks: 250000,
+        arcLogTruncated: true,
+        timeMs: 12,
+        message: 'Solved using AC-3 propagation with backtracking when needed.',
+      })
+    );
+
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    app.switchMode('custom-input');
+    app.handleCustomBoardInput(0, 0, 5);
+    app.validateAndSolveCustomBoard();
+    fixture.detectChanges();
+
+    expect(app.totalArcChecks).toBe(250000);
+    expect(app.arcLogTruncated).toBe(true);
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('250,000 arcs checked');
+    expect(text).toContain('first 1 recorded');
+  });
 });

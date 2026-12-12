@@ -237,7 +237,9 @@
       @if ((mode === 'ai-solve' || mode === 'custom-input') && hasAttemptedSolve) {
         <div class="panel-card trace-card">
           <h3>Complete AC-3 Arc Log</h3>
-          <p class="empty-trace">{{ arcLog.length }} arcs checked across all search branches. Showing {{ displayedArcLogCount }}.</p>
+          <p class="empty-trace">
+            {{ totalArcChecks | number }} arcs checked across all search branches. Showing {{ displayedArcLogCount }}@if (arcLogTruncated) { (first {{ arcLog.length | number }} recorded)}.
+          </p>
           <div class="trace-list">
             @for (check of arcLog.slice(0, arcLogVisibleCount); track $index) {
               <div class="trace-item">

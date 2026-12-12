@@ -78,4 +78,58 @@ class ArcConsistencyTest {
         assertTrue(error.toLowerCase().contains("leaves no valid solution"));
         assertNull(bt.checkMoveConflict(noPeerConflictBoard, 0, 2, 0));
     }
+
+    @Test
+    void veryHardPuzzlesSolveQuicklyWithBoundedArcLog() {
+        BacktrackingService bt = new BacktrackingService();
+        ArcConsistencyService ac3 = new ArcConsistencyService(bt);
+
+        // Arto Inkala 2012 ("World's Hardest Sudoku")
+        int[][] inkala = {
+                {8, 0, 0, 0, 0, 0, 0, 0, 0},
+                {0, 0, 3, 6, 0, 0, 0, 0, 0},
+                {0, 7, 0, 0, 9, 0, 2, 0, 0},
+                {0, 5, 0, 0, 0, 7, 0, 0, 0},
+                {0, 0, 0, 0, 4, 5, 7, 0, 0},
+                {0, 0, 0, 1, 0, 0, 0, 3, 0},
+                {0, 0, 1, 0, 0, 0, 0, 6, 8},
+                {0, 0, 8, 5, 0, 0, 0, 1, 0},
+                {0, 9, 0, 0, 0, 0, 4, 0, 0}
+        };
+
+        // Classic worst-case anti-backtracking Sudoku
+        int[][] wikiWorst = {
+                {0, 0, 0, 0, 0, 0, 0, 0, 0},
+                {0, 0, 0, 0, 0, 3, 0, 8, 5},
+                {0, 0, 1, 0, 2, 0, 0, 0, 0},
+                {0, 0, 0, 5, 0, 7, 0, 0, 0},
+                {0, 0, 4, 0, 0, 0, 1, 0, 0},
+                {0, 9, 0, 0, 0, 0, 0, 0, 0},
+                {5, 0, 0, 0, 0, 0, 0, 7, 3},
+                {0, 0, 2, 0, 1, 0, 0, 0, 0},
+                {0, 0, 0, 0, 4, 0, 0, 0, 9}
+        };
+
+        for (int[][] puzzle : new int[][][]{inkala, wikiWorst}) {
+            assertTrue(bt.isSolvable(puzzle));
+            SolveResponse res = ac3.solve(puzzle);
+            assertTrue(res.isSolved());
+            assertTrue(res.isArcConsistent());
+            assertTrue(res.getSteps().size() > 0);
+            assertTrue(res.getArcLog().size() <= ArcConsistencyService.MAX_ARC_LOG_ENTRIES);
+            assertTrue(res.getTotalArcChecks() >= res.getArcLog().size());
+            assertEquals(res.getTotalArcChecks() > res.getArcLog().size(), res.isArcLogTruncated());
+
+            int[][] solved = res.getSolvedBoard();
+            for (int r = 0; r < 9; r++) {
+                for (int c = 0; c < 9; c++) {
+                    assertTrue(solved[r][c] >= 1 && solved[r][c] <= 9);
+                    if (puzzle[r][c] != 0) {
+                        assertEquals(puzzle[r][c], solved[r][c]);
+                    }
+                    assertTrue(bt.isValidPlacement(solved, r, c, solved[r][c]));
+                }
+            }
+        }
+    }
 }

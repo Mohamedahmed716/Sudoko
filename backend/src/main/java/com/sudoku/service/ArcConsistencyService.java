@@ -10,6 +10,13 @@ import java.util.*;
 /** Solves by repeatedly propagating AC-3 and, when needed, branching with backtracking. */
 @Service
 public class ArcConsistencyService {
+    public static final int MAX_ARC_LOG_ENTRIES = 10_000;
+    private static final int ALL_DIGITS_MASK = 0x3FE; // bits 1..9
+    private static final int QUEUE_CAPACITY = 16_384; // > 1620 + 81 * 8 * 19 = 13932
+    private static final int QUEUE_MASK = QUEUE_CAPACITY - 1;
+    private static final int[][] PEERS = buildPeers();
+    private static final int[] ROOT_ARCS = buildRootArcs();
+
     private final BacktrackingService backtrackingService;
 
     public ArcConsistencyService(BacktrackingService backtrackingService) {
@@ -23,199 +30,486 @@ public class ArcConsistencyService {
                     "Invalid board: enter a 9x9 grid with values from 0 to 9 and no duplicate clues.");
         }
 
-        int[][] board = copyBoard(initialBoard);
-        Set<Integer>[][] domains = newDomains();
-        List<SolveStep> path = new ArrayList<>();
-        List<SolveStep> arcLog = new ArrayList<>();
-        // Seed each domain from the clues and record any singleton produced immediately.
-        for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) {
-            if (board[r][c] != 0) domains[r][c].add(board[r][c]);
-            else {
-                for (int n = 1; n <= 9; n++) domains[r][c].add(n);
-                for (int[] peer : getNeighbors(r, c)) domains[r][c].remove(board[peer[0]][peer[1]]);
-                if (domains[r][c].isEmpty()) {
-                    return response(false, false, board, new ArrayList<>(), started, "Inconsistency found during initial domain reduction.");
-                }
-                if (domains[r][c].size() == 1) {
-                    int value = domains[r][c].iterator().next();
-                    board[r][c] = value;
-                    path.add(new SolveStep(r, c, r, c, 0, value, sorted(domains[r][c]), "ASSIGN"));
-                }
-            }
+        int[] board = flattenBoard(initialBoard);
+        int[] domains = new int[81];
+        if (!seedInitialDomains(board, domains, null)) {
+            return response(false, false, unflattenBoard(board), new ArrayList<>(), started,
+                    "Inconsistency found during initial domain reduction.");
         }
 
+        SearchState state = new SearchState();
         // The root starts with every directed peer arc. Later search nodes start from arcs
         // pointing into the newly guessed variable because the parent state is arc-consistent.
-        boolean solved = search(board, domains, path, null, arcLog);
-        SolveResponse result = response(solved, solved, board, path, started,
+        DecisionNode solutionPath = search(board, domains, ROOT_ARCS, ROOT_ARCS.length, state, true);
+        boolean solved = solutionPath != null;
+
+        List<SolveStep> steps = replayPath(initialBoard, solutionPath, state.rootFailedCell, state.rootRejectedValues);
+        int[][] finalBoard = unflattenBoard(board);
+        SolveResponse result = response(solved, solved, finalBoard, steps, started,
                 solved ? "Solved using AC-3 propagation with backtracking when needed."
                         : "Puzzle is consistent with its clues but has no solution.");
-        result.setArcLog(arcLog);
+        result.setArcLog(state.arcLog);
+        result.setTotalArcChecks(state.totalArcChecks);
+        result.setArcLogTruncated(state.arcLogTruncated);
         return result;
     }
 
-    /** One search node: enforce arc consistency, then branch on the smallest remaining domain. */
-    private boolean search(int[][] board, Set<Integer>[][] domains, List<SolveStep> path,
-                           Collection<Arc> startingArcs, List<SolveStep> arcLog) {
-        // Every recursive search node starts by propagating the current decisions to a fixed point.
-        if (!runAc3(domains, board, path, startingArcs, arcLog)) return false;
-        if (isBoardComplete(board)) return true;
-
-        int bestRow = -1, bestCol = -1;
-        for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) {
-            if (board[r][c] == 0 && (bestRow < 0 || domains[r][c].size() < domains[bestRow][bestCol].size())) {
-                bestRow = r; bestCol = c;
-            }
-        }
-        if (bestRow < 0 || domains[bestRow][bestCol].isEmpty()) return false;
-
-        // MRV reduces branching; each candidate gets isolated state so failure can be undone safely.
-        List<Integer> values = new ArrayList<>(domains[bestRow][bestCol]);
-        Collections.sort(values);
-        for (int value : values) {
-            int[][] branchBoard = copyBoard(board);
-            Set<Integer>[][] branchDomains = copyDomains(domains);
-            List<SolveStep> branchPath = new ArrayList<>();
-            branchBoard[bestRow][bestCol] = value;
-            branchDomains[bestRow][bestCol].clear();
-            branchDomains[bestRow][bestCol].add(value);
-            branchPath.add(new SolveStep(bestRow, bestCol, bestRow, bestCol, 0, value,
-                    new ArrayList<>(branchDomains[bestRow][bestCol]), "GUESS"));
-            List<Arc> affectedArcs = new ArrayList<>();
-            for (int[] peer : getNeighbors(bestRow, bestCol)) {
-                affectedArcs.add(new Arc(peer[0], peer[1], bestRow, bestCol));
-            }
-            if (search(branchBoard, branchDomains, branchPath, affectedArcs, arcLog)) {
-                path.addAll(branchPath);
-                copyInto(branchBoard, board);
-                copyIntoDomains(branchDomains, domains);
-                return true;
-            }
-            // The failed branch's internal reductions are discarded; show the choice being undone.
-            path.add(new SolveStep(bestRow, bestCol, bestRow, bestCol, value, 0,
-                    new ArrayList<>(domains[bestRow][bestCol]), "BACKTRACK"));
-        }
-        return false;
-    }
-
-    private boolean runAc3(Set<Integer>[][] domains, int[][] board, List<SolveStep> steps,
-                           Collection<Arc> startingArcs, List<SolveStep> arcLog) {
-        // Log each arc visit, including visits that leave the source domain unchanged.
-        Queue<Arc> queue = new ArrayDeque<>();
-        if (startingArcs == null) {
-            for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++)
-                for (int[] peer : getNeighbors(r, c)) queue.add(new Arc(r, c, peer[0], peer[1]));
-        } else {
-            queue.addAll(startingArcs);
+    /** One search node: enforce arc consistency, then branch on the most constrained cell (MRV + Degree + LCV). */
+    private DecisionNode search(int[] board, int[] domains, int[] startingArcs, int startingArcCount,
+                                SearchState state, boolean isRoot) {
+        if (!runAc3Search(domains, board, startingArcs, startingArcCount, state)) {
+            return null;
         }
 
-        while (!queue.isEmpty()) {
-            Arc arc = queue.remove();
-            int r1 = arc.getR1(), c1 = arc.getC1(), r2 = arc.getR2(), c2 = arc.getC2();
-            boolean revised = false;
-            List<Integer> removedValues = new ArrayList<>();
-            Iterator<Integer> values = domains[r1][c1].iterator();
-            while (values.hasNext()) {
-                int x = values.next();
-                // Under Sudoku's binary inequality rule, support exists if the peer has a different digit.
-                boolean supported = false;
-                for (int y : domains[r2][c2]) if (x != y) { supported = true; break; }
-                if (!supported) {
-                    values.remove();
-                    revised = true;
-                    removedValues.add(x);
-                    steps.add(new SolveStep(r1, c1, r2, c2, x, 0,
-                            sorted(domains[r1][c1]), "REVISE"));
+        int bestCell = -1;
+        int bestCount = 10;
+        int bestDegree = -1;
+        for (int i = 0; i < 81; i++) {
+            if (board[i] != 0) continue;
+            int count = Integer.bitCount(domains[i]);
+            if (count == 0) return null;
+            if (count < bestCount) {
+                bestCount = count;
+                bestCell = i;
+                bestDegree = unassignedDegree(board, i);
+            } else if (count == bestCount) {
+                int degree = unassignedDegree(board, i);
+                if (degree > bestDegree) {
+                    bestDegree = degree;
+                    bestCell = i;
                 }
             }
-            if (domains[r1][c1].isEmpty()) {
-                SolveStep check = SolveStep.arcCheck(r1, c1, r2, c2, revised, removedValues,
-                        sorted(domains[r1][c1]), new ArrayList<>());
-                steps.add(check);
-                arcLog.add(check);
+        }
+        if (bestCell < 0) {
+            return DecisionNode.SOLVED;
+        }
+
+        int[] candidates = orderCandidatesLcv(board, domains, bestCell, bestCount);
+        int[] affectedArcs = new int[20];
+        int[] peers = PEERS[bestCell];
+        for (int k = 0; k < 20; k++) {
+            affectedArcs[k] = packArc(peers[k], bestCell);
+        }
+
+        int[] rejected = new int[bestCount];
+        int rejectedCount = 0;
+
+        for (int idx = 0; idx < bestCount; idx++) {
+            int value = candidates[idx];
+            int[] branchBoard = board.clone();
+            int[] branchDomains = domains.clone();
+            branchBoard[bestCell] = value;
+            branchDomains[bestCell] = 1 << value;
+
+            DecisionNode child = search(branchBoard, branchDomains, affectedArcs, 20, state, false);
+            if (child != null) {
+                System.arraycopy(branchBoard, 0, board, 0, 81);
+                System.arraycopy(branchDomains, 0, domains, 0, 81);
+                return new DecisionNode(bestCell, value, Arrays.copyOf(rejected, rejectedCount), child);
+            }
+            rejected[rejectedCount++] = value;
+        }
+
+        if (isRoot) {
+            state.rootFailedCell = bestCell;
+            state.rootRejectedValues = Arrays.copyOf(rejected, rejectedCount);
+        }
+        return null;
+    }
+
+    private boolean runAc3Search(int[] domains, int[] board, int[] startingArcs, int startingArcCount, SearchState state) {
+        int[] queue = state.queue;
+        System.arraycopy(startingArcs, 0, queue, 0, startingArcCount);
+        int head = 0;
+        int tail = startingArcCount;
+
+        while (head != tail) {
+            int packed = queue[head];
+            head = (head + 1) & QUEUE_MASK;
+            int c1 = packed >> 7;
+            int c2 = packed & 127;
+
+            state.totalArcChecks++;
+            boolean recordLog = state.arcLog.size() < MAX_ARC_LOG_ENTRIES;
+            if (!recordLog) {
+                state.arcLogTruncated = true;
+            }
+
+            int d2 = domains[c2];
+            if (d2 == 0) {
                 return false;
             }
 
-            List<Arc> addedArcs = new ArrayList<>();
-            if (revised) {
-                for (int[] peer : getNeighbors(r1, c1))
-                    if (peer[0] != r2 || peer[1] != c2) {
-                        Arc added = new Arc(peer[0], peer[1], r1, c1);
-                        queue.add(added);
-                        addedArcs.add(added);
-                    }
+            boolean revised = false;
+            int removedDigit = 0;
+            if ((d2 & (d2 - 1)) == 0) {
+                int d1 = domains[c1];
+                if ((d1 & d2) != 0) {
+                    d1 &= ~d2;
+                    domains[c1] = d1;
+                    revised = true;
+                    removedDigit = Integer.numberOfTrailingZeros(d2);
+                }
             }
-            SolveStep check = SolveStep.arcCheck(r1, c1, r2, c2, revised, removedValues,
-                    sorted(domains[r1][c1]), addedArcs);
-            steps.add(check);
-            arcLog.add(check);
 
-            if (revised && domains[r1][c1].size() == 1 && board[r1][c1] == 0) {
-                int value = domains[r1][c1].iterator().next();
-                board[r1][c1] = value;
-                steps.add(new SolveStep(r1, c1, r2, c2, 0, value,
-                        sorted(domains[r1][c1]), "ASSIGN"));
+            int d1 = domains[c1];
+            if (d1 == 0) {
+                if (recordLog) {
+                    List<Integer> removedList = revised ? List.of(removedDigit) : Collections.emptyList();
+                    state.arcLog.add(SolveStep.arcCheck(
+                            c1 / 9, c1 % 9, c2 / 9, c2 % 9,
+                            revised, removedList, Collections.emptyList(), Collections.emptyList()));
+                }
+                return false;
+            }
+
+            List<Arc> addedArcs = recordLog ? (revised ? new ArrayList<>(19) : Collections.emptyList()) : null;
+            if (revised) {
+                int r1 = c1 / 9;
+                int col1 = c1 % 9;
+                for (int peer : PEERS[c1]) {
+                    if (peer != c2) {
+                        queue[tail] = packArc(peer, c1);
+                        tail = (tail + 1) & QUEUE_MASK;
+                        if (recordLog) {
+                            addedArcs.add(new Arc(peer / 9, peer % 9, r1, col1));
+                        }
+                    }
+                }
+            }
+
+            if (recordLog) {
+                List<Integer> removedList = revised ? List.of(removedDigit) : Collections.emptyList();
+                state.arcLog.add(SolveStep.arcCheck(
+                        c1 / 9, c1 % 9, c2 / 9, c2 % 9,
+                        revised, removedList, maskToList(d1), addedArcs));
+            }
+
+            if (revised && (d1 & (d1 - 1)) == 0 && board[c1] == 0) {
+                board[c1] = Integer.numberOfTrailingZeros(d1);
             }
         }
         return true;
     }
 
-    private Set<Integer>[][] newDomains() {
-        @SuppressWarnings("unchecked") Set<Integer>[][] result = new HashSet[9][9];
-        for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) result[r][c] = new HashSet<>();
-        return result;
-    }
-
-    private Set<Integer>[][] copyDomains(Set<Integer>[][] source) {
-        Set<Integer>[][] copy = newDomains();
-        for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) copy[r][c].addAll(source[r][c]);
-        return copy;
-    }
-
-    private void copyIntoDomains(Set<Integer>[][] from, Set<Integer>[][] to) {
-        for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) { to[r][c].clear(); to[r][c].addAll(from[r][c]); }
-    }
-
-    private List<Integer> sorted(Set<Integer> domain) { List<Integer> result = new ArrayList<>(domain); Collections.sort(result); return result; }
-
-    private List<int[]> getNeighbors(int row, int col) {
-        List<int[]> peers = new ArrayList<>(20);
-        boolean[][] seen = new boolean[9][9];
-        seen[row][col] = true;
-        for (int i = 0; i < 9; i++) {
-            if (!seen[row][i]) { peers.add(new int[]{row, i}); seen[row][i] = true; }
-            if (!seen[i][col]) { peers.add(new int[]{i, col}); seen[i][col] = true; }
+    /** Replays only the winning path (or root propagation on unsolvable inputs) to build the UI step timeline. */
+    private List<SolveStep> replayPath(int[][] initialBoard, DecisionNode solutionPath,
+                                       int rootFailedCell, int[] rootRejectedValues) {
+        List<SolveStep> steps = new ArrayList<>();
+        int[] board = flattenBoard(initialBoard);
+        int[] domains = new int[81];
+        if (!seedInitialDomains(board, domains, steps)) {
+            return steps;
         }
-        int br = row / 3 * 3, bc = col / 3 * 3;
-        for (int r = br; r < br + 3; r++) for (int c = bc; c < bc + 3; c++)
-            if (!seen[r][c]) { peers.add(new int[]{r, c}); seen[r][c] = true; }
-        return peers;
+
+        int[] queue = new int[QUEUE_CAPACITY];
+        if (!runAc3Trace(domains, board, ROOT_ARCS, ROOT_ARCS.length, queue, steps)) {
+            return steps;
+        }
+
+        if (solutionPath == null) {
+            if (rootFailedCell >= 0 && rootRejectedValues != null) {
+                int r = rootFailedCell / 9;
+                int c = rootFailedCell % 9;
+                List<Integer> remaining = maskToList(domains[rootFailedCell]);
+                for (int rej : rootRejectedValues) {
+                    steps.add(new SolveStep(r, c, r, c, rej, 0, new ArrayList<>(remaining), "BACKTRACK"));
+                }
+            }
+            return steps;
+        }
+
+        int[] affectedArcs = new int[20];
+        DecisionNode node = solutionPath;
+        while (node != null && node != DecisionNode.SOLVED) {
+            int cell = node.cell;
+            int r = cell / 9;
+            int c = cell % 9;
+            if (node.rejectedValues.length > 0) {
+                List<Integer> remaining = maskToList(domains[cell]);
+                for (int rej : node.rejectedValues) {
+                    steps.add(new SolveStep(r, c, r, c, rej, 0, new ArrayList<>(remaining), "BACKTRACK"));
+                }
+            }
+
+            board[cell] = node.chosenValue;
+            domains[cell] = 1 << node.chosenValue;
+            steps.add(new SolveStep(r, c, r, c, 0, node.chosenValue, List.of(node.chosenValue), "GUESS"));
+
+            int[] peers = PEERS[cell];
+            for (int k = 0; k < 20; k++) {
+                affectedArcs[k] = packArc(peers[k], cell);
+            }
+            runAc3Trace(domains, board, affectedArcs, 20, queue, steps);
+            node = node.next;
+        }
+        return steps;
+    }
+
+    private boolean runAc3Trace(int[] domains, int[] board, int[] startingArcs, int startingArcCount,
+                                int[] queue, List<SolveStep> steps) {
+        System.arraycopy(startingArcs, 0, queue, 0, startingArcCount);
+        int head = 0;
+        int tail = startingArcCount;
+
+        while (head != tail) {
+            int packed = queue[head];
+            head = (head + 1) & QUEUE_MASK;
+            int c1 = packed >> 7;
+            int c2 = packed & 127;
+            int r1 = c1 / 9, col1 = c1 % 9;
+            int r2 = c2 / 9, col2 = c2 % 9;
+
+            int d2 = domains[c2];
+            if (d2 == 0) return false;
+
+            boolean revised = false;
+            int removedDigit = 0;
+            if ((d2 & (d2 - 1)) == 0) {
+                int d1 = domains[c1];
+                if ((d1 & d2) != 0) {
+                    d1 &= ~d2;
+                    domains[c1] = d1;
+                    revised = true;
+                    removedDigit = Integer.numberOfTrailingZeros(d2);
+                    steps.add(new SolveStep(r1, col1, r2, col2, removedDigit, 0, maskToList(d1), "REVISE"));
+                }
+            }
+
+            int d1 = domains[c1];
+            if (d1 == 0) {
+                List<Integer> removedList = revised ? List.of(removedDigit) : Collections.emptyList();
+                steps.add(SolveStep.arcCheck(r1, col1, r2, col2, revised, removedList,
+                        Collections.emptyList(), Collections.emptyList()));
+                return false;
+            }
+
+            List<Arc> addedArcs = revised ? new ArrayList<>(19) : Collections.emptyList();
+            if (revised) {
+                for (int peer : PEERS[c1]) {
+                    if (peer != c2) {
+                        queue[tail] = packArc(peer, c1);
+                        tail = (tail + 1) & QUEUE_MASK;
+                        addedArcs.add(new Arc(peer / 9, peer % 9, r1, col1));
+                    }
+                }
+            }
+
+            List<Integer> removedList = revised ? List.of(removedDigit) : Collections.emptyList();
+            List<Integer> remaining = maskToList(d1);
+            steps.add(SolveStep.arcCheck(r1, col1, r2, col2, revised, removedList, remaining, addedArcs));
+
+            if (revised && (d1 & (d1 - 1)) == 0 && board[c1] == 0) {
+                int value = Integer.numberOfTrailingZeros(d1);
+                board[c1] = value;
+                steps.add(new SolveStep(r1, col1, r2, col2, 0, value, remaining, "ASSIGN"));
+            }
+        }
+        return true;
+    }
+
+    private boolean seedInitialDomains(int[] board, int[] domains, List<SolveStep> steps) {
+        for (int i = 0; i < 81; i++) {
+            if (board[i] != 0) {
+                domains[i] = 1 << board[i];
+            } else {
+                int mask = ALL_DIGITS_MASK;
+                for (int peer : PEERS[i]) {
+                    int val = board[peer];
+                    if (val != 0) {
+                        mask &= ~(1 << val);
+                    }
+                }
+                if (mask == 0) {
+                    return false;
+                }
+                domains[i] = mask;
+                if ((mask & (mask - 1)) == 0) {
+                    int value = Integer.numberOfTrailingZeros(mask);
+                    board[i] = value;
+                    if (steps != null) {
+                        int r = i / 9;
+                        int c = i % 9;
+                        steps.add(new SolveStep(r, c, r, c, 0, value, List.of(value), "ASSIGN"));
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private int unassignedDegree(int[] board, int cell) {
+        int degree = 0;
+        for (int peer : PEERS[cell]) {
+            if (board[peer] == 0) degree++;
+        }
+        return degree;
+    }
+
+    private int[] orderCandidatesLcv(int[] board, int[] domains, int cell, int count) {
+        int[] values = new int[count];
+        int[] impact = new int[count];
+        int mask = domains[cell];
+        int n = 0;
+        int[] peers = PEERS[cell];
+        for (int d = 1; d <= 9; d++) {
+            int bit = 1 << d;
+            if ((mask & bit) != 0) {
+                int ruledOut = 0;
+                for (int peer : peers) {
+                    if (board[peer] == 0 && (domains[peer] & bit) != 0) {
+                        ruledOut++;
+                    }
+                }
+                values[n] = d;
+                impact[n] = ruledOut;
+                n++;
+            }
+        }
+        for (int i = 1; i < n; i++) {
+            int val = values[i];
+            int score = impact[i];
+            int j = i - 1;
+            while (j >= 0 && impact[j] > score) {
+                values[j + 1] = values[j];
+                impact[j + 1] = impact[j];
+                j--;
+            }
+            values[j + 1] = val;
+            impact[j + 1] = score;
+        }
+        return values;
+    }
+
+    private static int packArc(int c1, int c2) {
+        return (c1 << 7) | c2;
+    }
+
+    private static List<Integer> maskToList(int mask) {
+        if (mask == 0) return Collections.emptyList();
+        List<Integer> list = new ArrayList<>(Integer.bitCount(mask));
+        int m = mask;
+        while (m != 0) {
+            int bit = m & -m;
+            list.add(Integer.numberOfTrailingZeros(bit));
+            m ^= bit;
+        }
+        return list;
+    }
+
+    private static int[][] buildPeers() {
+        int[][] table = new int[81][20];
+        for (int i = 0; i < 81; i++) {
+            int row = i / 9;
+            int col = i % 9;
+            boolean[] seen = new boolean[81];
+            seen[i] = true;
+            int idx = 0;
+            for (int k = 0; k < 9; k++) {
+                int rowPeer = row * 9 + k;
+                if (!seen[rowPeer]) {
+                    table[i][idx++] = rowPeer;
+                    seen[rowPeer] = true;
+                }
+                int colPeer = k * 9 + col;
+                if (!seen[colPeer]) {
+                    table[i][idx++] = colPeer;
+                    seen[colPeer] = true;
+                }
+            }
+            int br = (row / 3) * 3;
+            int bc = (col / 3) * 3;
+            for (int r = br; r < br + 3; r++) {
+                for (int c = bc; c < bc + 3; c++) {
+                    int boxPeer = r * 9 + c;
+                    if (!seen[boxPeer]) {
+                        table[i][idx++] = boxPeer;
+                        seen[boxPeer] = true;
+                    }
+                }
+            }
+        }
+        return table;
+    }
+
+    private static int[] buildRootArcs() {
+        int[] arcs = new int[81 * 20];
+        int idx = 0;
+        for (int i = 0; i < 81; i++) {
+            for (int peer : PEERS[i]) {
+                arcs[idx++] = packArc(i, peer);
+            }
+        }
+        return arcs;
     }
 
     private boolean isValidInput(int[][] board) {
         if (board == null || board.length != 9) return false;
         for (int[] row : board) if (row == null || row.length != 9) return false;
-        for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) {
-            int value = board[r][c];
-            if (value < 0 || value > 9) return false;
-            if (value != 0 && !backtrackingService.isValidPlacement(board, r, c, value)) return false;
+        for (int r = 0; r < 9; r++) {
+            for (int c = 0; c < 9; c++) {
+                int value = board[r][c];
+                if (value < 0 || value > 9) return false;
+                if (value != 0 && !backtrackingService.isValidPlacement(board, r, c, value)) return false;
+            }
         }
         return true;
     }
 
-    private boolean isBoardComplete(int[][] board) {
-        for (int[] row : board) for (int value : row) if (value == 0) return false;
-        return true;
+    private int[] flattenBoard(int[][] board) {
+        int[] flat = new int[81];
+        for (int r = 0; r < 9; r++) {
+            System.arraycopy(board[r], 0, flat, r * 9, 9);
+        }
+        return flat;
     }
 
-    private int[][] copyBoard(int[][] source) { int[][] copy = new int[9][9]; for (int r = 0; r < 9; r++) System.arraycopy(source[r], 0, copy[r], 0, 9); return copy; }
+    private int[][] unflattenBoard(int[] flat) {
+        int[][] board = new int[9][9];
+        for (int r = 0; r < 9; r++) {
+            System.arraycopy(flat, r * 9, board[r], 0, 9);
+        }
+        return board;
+    }
+
+    private int[][] copyBoard(int[][] source) {
+        int[][] copy = new int[9][9];
+        for (int r = 0; r < 9; r++) System.arraycopy(source[r], 0, copy[r], 0, 9);
+        return copy;
+    }
+
     private int[][] safeCopy(int[][] source) {
         if (source == null || source.length != 9) return new int[9][9];
         for (int[] row : source) if (row == null || row.length != 9) return new int[9][9];
         return copyBoard(source);
     }
-    private void copyInto(int[][] from, int[][] to) { for (int r = 0; r < 9; r++) System.arraycopy(from[r], 0, to[r], 0, 9); }
-    private SolveResponse response(boolean solved, boolean consistent, int[][] board, List<SolveStep> steps, long started, String message) {
+
+    private SolveResponse response(boolean solved, boolean consistent, int[][] board,
+                                   List<SolveStep> steps, long started, String message) {
         return new SolveResponse(solved, consistent, board, steps, (System.nanoTime() - started) / 1_000_000, message);
+    }
+
+    private static final class SearchState {
+        final int[] queue = new int[QUEUE_CAPACITY];
+        final List<SolveStep> arcLog = new ArrayList<>();
+        long totalArcChecks = 0;
+        boolean arcLogTruncated = false;
+        int rootFailedCell = -1;
+        int[] rootRejectedValues = null;
+    }
+
+    private static final class DecisionNode {
+        static final DecisionNode SOLVED = new DecisionNode(-1, 0, new int[0], null);
+        final int cell;
+        final int chosenValue;
+        final int[] rejectedValues;
+        final DecisionNode next;
+
+        DecisionNode(int cell, int chosenValue, int[] rejectedValues, DecisionNode next) {
+            this.cell = cell;
+            this.chosenValue = chosenValue;
+            this.rejectedValues = rejectedValues;
+            this.next = next;
+        }
     }
 }

@@ -28,6 +28,8 @@ export interface SolveResponse {
   solvedBoard: number[][];
   steps: SolveStep[];
   arcLog?: SolveStep[];
+  totalArcChecks?: number;
+  arcLogTruncated?: boolean;
   timeMs: number;
   message: string;
 }

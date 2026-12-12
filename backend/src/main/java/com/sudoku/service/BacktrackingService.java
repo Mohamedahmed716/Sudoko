@@ -9,6 +9,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class BacktrackingService {
+    private static final int ALL_DIGITS_MASK = 0x3FE; // bits 1..9
 
     public boolean isValidPlacement(int[][] board, int row, int col, int num) {
         if (!isBoardShapeValid(board) || row < 0 || row >= 9 || col < 0 || col >= 9 || num < 1 || num > 9) {
@@ -26,37 +27,85 @@ public class BacktrackingService {
         return true;
     }
 
-    /** Solves in place, using the minimum-remaining-values heuristic. */
+    /** Solves in place using bitmask constraint tracking and the MRV heuristic. */
     public boolean solveWithBacktracking(int[][] board) {
         if (!hasValidShapeAndValues(board) || !hasNoConflicts(board)) return false;
-        return solveRecursive(board);
-    }
+        int[] rowMask = new int[9];
+        int[] colMask = new int[9];
+        int[] boxMask = new int[9];
+        int[] emptyCells = new int[81];
+        int emptyCount = 0;
 
-    private boolean solveRecursive(int[][] board) {
-        // Select the empty cell with the fewest legal choices; a zero-size domain fails immediately.
-        int bestRow = -1, bestCol = -1;
-        List<Integer> bestCandidates = null;
         for (int r = 0; r < 9; r++) {
             for (int c = 0; c < 9; c++) {
-                if (board[r][c] != 0) continue;
-                List<Integer> candidates = candidates(board, r, c);
-                if (candidates.isEmpty()) return false;
-                if (bestCandidates == null || candidates.size() < bestCandidates.size()) {
-                    bestRow = r;
-                    bestCol = c;
-                    bestCandidates = candidates;
-                    if (candidates.size() == 1) break;
+                int val = board[r][c];
+                if (val == 0) {
+                    emptyCells[emptyCount++] = r * 9 + c;
+                } else {
+                    int bit = 1 << val;
+                    int box = (r / 3) * 3 + (c / 3);
+                    rowMask[r] |= bit;
+                    colMask[c] |= bit;
+                    boxMask[box] |= bit;
                 }
             }
-            if (bestCandidates != null && bestCandidates.size() == 1) break;
         }
-        if (bestCandidates == null) return true;
-        Collections.shuffle(bestCandidates);
-        for (int value : bestCandidates) {
-            board[bestRow][bestCol] = value;
-            if (solveRecursive(board)) return true;
-            board[bestRow][bestCol] = 0;
+        return solveBitmask(board, rowMask, colMask, boxMask, emptyCells, 0, emptyCount);
+    }
+
+    private boolean solveBitmask(int[][] board, int[] rowMask, int[] colMask, int[] boxMask,
+                                 int[] emptyCells, int pos, int emptyCount) {
+        if (pos == emptyCount) return true;
+
+        int bestIdx = pos;
+        int bestCount = 10;
+        int bestMask = 0;
+        for (int i = pos; i < emptyCount; i++) {
+            int cell = emptyCells[i];
+            int r = cell / 9;
+            int c = cell % 9;
+            int box = (r / 3) * 3 + (c / 3);
+            int avail = ~(rowMask[r] | colMask[c] | boxMask[box]) & ALL_DIGITS_MASK;
+            if (avail == 0) return false;
+            int count = Integer.bitCount(avail);
+            if (count < bestCount) {
+                bestCount = count;
+                bestIdx = i;
+                bestMask = avail;
+                if (count == 1) break;
+            }
         }
+
+        int chosenCell = emptyCells[bestIdx];
+        emptyCells[bestIdx] = emptyCells[pos];
+        emptyCells[pos] = chosenCell;
+
+        int r = chosenCell / 9;
+        int c = chosenCell % 9;
+        int box = (r / 3) * 3 + (c / 3);
+
+        int m = bestMask;
+        while (m != 0) {
+            int bit = m & -m;
+            m ^= bit;
+            int digit = Integer.numberOfTrailingZeros(bit);
+            board[r][c] = digit;
+            rowMask[r] |= bit;
+            colMask[c] |= bit;
+            boxMask[box] |= bit;
+
+            if (solveBitmask(board, rowMask, colMask, boxMask, emptyCells, pos + 1, emptyCount)) {
+                return true;
+            }
+
+            board[r][c] = 0;
+            rowMask[r] ^= bit;
+            colMask[c] ^= bit;
+            boxMask[box] ^= bit;
+        }
+
+        emptyCells[pos] = emptyCells[bestIdx];
+        emptyCells[bestIdx] = chosenCell;
         return false;
     }
 

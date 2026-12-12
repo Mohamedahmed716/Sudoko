@@ -28,6 +28,8 @@ export class App implements OnInit, OnDestroy {
   // ac-3 solver trace state
   steps: SolveStep[] = [];
   arcLog: SolveStep[] = [];
+  totalArcChecks = 0;
+  arcLogTruncated = false;
   arcLogVisibleCount = 100;
   solvedBoard: number[][] | null = null;
   hasAttemptedSolve = false;
@@ -85,6 +87,8 @@ export class App implements OnInit, OnDestroy {
     this.stopPlayback();
     this.steps = [];
     this.arcLog = [];
+    this.totalArcChecks = 0;
+    this.arcLogTruncated = false;
     this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
     this.hasAttemptedSolve = false;
@@ -124,6 +128,8 @@ export class App implements OnInit, OnDestroy {
     this.initDomainsFromBoard(this.board);
     this.steps = [];
     this.arcLog = [];
+    this.totalArcChecks = 0;
+    this.arcLogTruncated = false;
     this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
     this.hasAttemptedSolve = false;
@@ -136,6 +142,8 @@ export class App implements OnInit, OnDestroy {
         if (loadId !== this.puzzleLoadId) return;
         this.steps = res.steps || [];
         this.arcLog = res.arcLog || [];
+        this.totalArcChecks = res.totalArcChecks ?? this.arcLog.length;
+        this.arcLogTruncated = !!res.arcLogTruncated;
         this.arcLogVisibleCount = 100;
         this.solvedBoard = res.solved && res.solvedBoard ? this.copyGrid(res.solvedBoard) : null;
         this.hasAttemptedSolve = true;
@@ -259,6 +267,8 @@ export class App implements OnInit, OnDestroy {
     this.initDomainsFromBoard(this.board);
     this.steps = [];
     this.arcLog = [];
+    this.totalArcChecks = 0;
+    this.arcLogTruncated = false;
     this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
     this.hasAttemptedSolve = false;
@@ -309,6 +319,8 @@ export class App implements OnInit, OnDestroy {
     this.initEmptyGrid();
     this.steps = [];
     this.arcLog = [];
+    this.totalArcChecks = 0;
+    this.arcLogTruncated = false;
     this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
     this.hasAttemptedSolve = false;
@@ -332,6 +344,8 @@ export class App implements OnInit, OnDestroy {
     this.initialBoard[row][col] = num;
     this.steps = [];
     this.arcLog = [];
+    this.totalArcChecks = 0;
+    this.arcLogTruncated = false;
     this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
     this.hasAttemptedSolve = false;
@@ -353,6 +367,8 @@ export class App implements OnInit, OnDestroy {
     this.initDomainsFromBoard(this.board);
     this.steps = [];
     this.arcLog = [];
+    this.totalArcChecks = 0;
+    this.arcLogTruncated = false;
     this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
     this.hasAttemptedSolve = false;
