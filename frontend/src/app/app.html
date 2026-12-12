@@ -132,7 +132,70 @@
             <div class="solver-msg">{{ solverMessage }}</div>
           }
         </div>
+      } @else {
+        <app-custom-input-panel
+          [mode]="mode"
+          [validationMessage]="validationMessage"
+          [isBoardValid]="isBoardValid"
+          [mistakes]="mistakes"
+          (clearBoardClicked)="clearBoard()"
+          (validateAndSolveClicked)="validateAndSolveCustomBoard()"
+          (newPlayPuzzleClicked)="loadNewPuzzle()">
+        </app-custom-input-panel>
 
+        @if (mode === 'custom-input' && hasAttemptedSolve) {
+          <div class="panel-card">
+            <h3>AC-3 + Backtracking Result</h3>
+            <div class="controls-grid">
+              <button
+                type="button"
+                class="btn secondary"
+                [disabled]="steps.length === 0"
+                (click)="resetToInitialClues()">
+                Replay Steps
+              </button>
+              <button
+                type="button"
+                class="btn secondary"
+                [disabled]="currentStepIndex >= steps.length"
+                (click)="stepForward()">
+                Next Step
+              </button>
+              <button
+                type="button"
+                class="btn secondary"
+                [disabled]="currentStepIndex >= steps.length"
+                (click)="isPlaying ? stopPlayback() : startPlayback()">
+                {{ isPlaying ? 'Pause' : 'Auto Play' }}
+              </button>
+              <button
+                type="button"
+                class="btn secondary"
+                [disabled]="currentStepIndex >= steps.length"
+                (click)="finishInstantly()">
+                Finish All
+              </button>
+            </div>
+
+            <div class="stats-grid">
+              <div class="stat-box">
+                <span class="stat-label">Time</span>
+                <span class="stat-value">{{ solveTimeMs !== null ? solveTimeMs + ' ms' : '--' }}</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Solver Steps</span>
+                <span class="stat-value">{{ currentStepIndex }} / {{ steps.length }}</span>
+              </div>
+            </div>
+
+            @if (solverMessage) {
+              <div class="solver-msg">{{ solverMessage }}</div>
+            }
+          </div>
+        }
+      }
+
+      @if (mode === 'ai-solve' || (mode === 'custom-input' && hasAttemptedSolve)) {
         <div class="panel-card trace-card">
           <h3>Solver Timeline</h3>
           <div class="trace-list">
@@ -169,46 +232,36 @@
             }
           </div>
         </div>
+      }
 
-        @if (hasAttemptedSolve) {
-          <div class="panel-card trace-card">
-            <h3>Complete AC-3 Arc Log</h3>
-            <p class="empty-trace">{{ arcLog.length }} arcs checked across all search branches. Showing {{ displayedArcLogCount }}.</p>
-            <div class="trace-list">
-              @for (check of arcLog.slice(0, arcLogVisibleCount); track $index) {
-                <div class="trace-item">
-                  <span class="badge">ARC_CHECK</span>
-                  <span>
-                    ({{ check.row + 1 }},{{ check.col + 1 }}) → ({{ check.neighborRow + 1 }},{{ check.neighborCol + 1 }}):
-                    {{ check.domainChanged ? 'domain changed; removed [' + check.removedValues.join(', ') + ']' : 'no domain change' }};
-                    new domain [{{ check.remainingDomain.join(', ') }}].
-                    @if (check.addedArcs.length > 0) {
-                      Requeued
-                      @for (arc of check.addedArcs; track $index) {
-                        ({{ arc.r1 + 1 }},{{ arc.c1 + 1 }}) → ({{ arc.r2 + 1 }},{{ arc.c2 + 1 }})@if (!$last) {, }
-                      }
-                    } @else {
-                      No arcs added.
+      @if ((mode === 'ai-solve' || mode === 'custom-input') && hasAttemptedSolve) {
+        <div class="panel-card trace-card">
+          <h3>Complete AC-3 Arc Log</h3>
+          <p class="empty-trace">{{ arcLog.length }} arcs checked across all search branches. Showing {{ displayedArcLogCount }}.</p>
+          <div class="trace-list">
+            @for (check of arcLog.slice(0, arcLogVisibleCount); track $index) {
+              <div class="trace-item">
+                <span class="badge">ARC_CHECK</span>
+                <span>
+                  ({{ check.row + 1 }},{{ check.col + 1 }}) → ({{ check.neighborRow + 1 }},{{ check.neighborCol + 1 }}):
+                  {{ check.domainChanged ? 'domain changed; removed [' + check.removedValues.join(', ') + ']' : 'no domain change' }};
+                  new domain [{{ check.remainingDomain.join(', ') }}].
+                  @if (check.addedArcs.length > 0) {
+                    Requeued
+                    @for (arc of check.addedArcs; track $index) {
+                      ({{ arc.r1 + 1 }},{{ arc.c1 + 1 }}) → ({{ arc.r2 + 1 }},{{ arc.c2 + 1 }})@if (!$last) {, }
                     }
-                  </span>
-                </div>
-              }
-            </div>
-            @if (arcLogVisibleCount < arcLog.length) {
-              <button type="button" class="btn secondary" (click)="showMoreArcLog()">Show next 100 arc checks</button>
+                  } @else {
+                    No arcs added.
+                  }
+                </span>
+              </div>
             }
           </div>
-        }
-      } @else {
-        <app-custom-input-panel
-          [mode]="mode"
-          [validationMessage]="validationMessage"
-          [isBoardValid]="isBoardValid"
-          [mistakes]="mistakes"
-          (clearBoardClicked)="clearBoard()"
-          (validateAndSolveClicked)="validateAndSolveCustomBoard()"
-          (newPlayPuzzleClicked)="loadNewPuzzle()">
-        </app-custom-input-panel>
+          @if (arcLogVisibleCount < arcLog.length) {
+            <button type="button" class="btn secondary" (click)="showMoreArcLog()">Show next 100 arc checks</button>
+          }
+        </div>
       }
     </aside>
   </main>

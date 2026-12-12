@@ -117,7 +117,8 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
-  solveWithAc3(): void {
+  solveWithAc3(autoFinish = false): void {
+    const loadId = this.puzzleLoadId;
     this.stopPlayback();
     this.board = this.copyGrid(this.initialBoard);
     this.initDomainsFromBoard(this.board);
@@ -132,19 +133,44 @@ export class App implements OnInit, OnDestroy {
 
     this.sudokuService.solveWithAc3(this.initialBoard).subscribe({
       next: (res) => {
+        if (loadId !== this.puzzleLoadId) return;
         this.steps = res.steps || [];
         this.arcLog = res.arcLog || [];
         this.arcLogVisibleCount = 100;
         this.solvedBoard = res.solved && res.solvedBoard ? this.copyGrid(res.solvedBoard) : null;
         this.hasAttemptedSolve = true;
         this.solveTimeMs = res.timeMs;
+
+        if (autoFinish) {
+          this.solverMessage = res.message;
+          if (this.solvedBoard) {
+            if (this.mode === 'custom-input') {
+              this.validationMessage = 'Board is valid and solved.';
+              this.isBoardValid = true;
+            }
+            this.finishInstantly();
+          } else {
+            if (this.mode === 'custom-input') {
+              this.validationMessage = res.message;
+              this.isBoardValid = false;
+            }
+            this.cdr.detectChanges();
+          }
+          return;
+        }
+
         this.solverMessage = this.steps.length > 0
           ? `${res.message} Use "Next Step" or "Finish All".`
           : res.message;
         this.cdr.detectChanges();
       },
       error: () => {
+        if (loadId !== this.puzzleLoadId) return;
         this.solverMessage = 'Error calling /api/sudoku/solve.';
+        if (this.mode === 'custom-input') {
+          this.validationMessage = 'Board is valid, but could not solve with the backend.';
+          this.isBoardValid = false;
+        }
         this.cdr.detectChanges();
       }
     });
@@ -243,6 +269,15 @@ export class App implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
+  resetToInitialClues(): void {
+    this.stopPlayback();
+    this.board = this.copyGrid(this.initialBoard);
+    this.initDomainsFromBoard(this.board);
+    this.currentStepIndex = 0;
+    this.activeAc3Cell = null;
+    this.cdr.detectChanges();
+  }
+
   onCellSelected(pos: { row: number; col: number }): void {
     this.selectedCell = pos;
   }
@@ -270,27 +305,40 @@ export class App implements OnInit, OnDestroy {
 
   clearBoard(): void {
     this.puzzleLoadId++;
+    this.stopPlayback();
     this.initEmptyGrid();
     this.steps = [];
     this.arcLog = [];
     this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
+    this.hasAttemptedSolve = false;
     this.currentStepIndex = 0;
     this.solveTimeMs = null;
+    this.solverMessage = '';
+    this.activeAc3Cell = null;
     this.validationMessage = '';
     this.isBoardValid = null;
+    this.cdr.detectChanges();
   }
 
   handleCustomBoardInput(row: number, col: number, num: number): void {
     if (row < 0 || row > 8 || col < 0 || col > 8 || num < 0 || num > 9) return;
+    this.puzzleLoadId++;
     this.stopPlayback();
+    if (this.hasAttemptedSolve) {
+      this.board = this.copyGrid(this.initialBoard);
+    }
     this.board[row][col] = num;
     this.initialBoard[row][col] = num;
     this.steps = [];
+    this.arcLog = [];
+    this.arcLogVisibleCount = 100;
     this.solvedBoard = null;
     this.hasAttemptedSolve = false;
     this.currentStepIndex = 0;
     this.solveTimeMs = null;
+    this.solverMessage = '';
+    this.activeAc3Cell = null;
     this.validationMessage = '';
     this.isBoardValid = null;
     this.resetConflicts();
@@ -299,15 +347,33 @@ export class App implements OnInit, OnDestroy {
   }
 
   validateAndSolveCustomBoard(): void {
+    const loadId = this.puzzleLoadId;
     this.stopPlayback();
-    this.sudokuService.validateBoard(this.board).subscribe({
+    this.board = this.copyGrid(this.initialBoard);
+    this.initDomainsFromBoard(this.board);
+    this.steps = [];
+    this.arcLog = [];
+    this.arcLogVisibleCount = 100;
+    this.solvedBoard = null;
+    this.hasAttemptedSolve = false;
+    this.currentStepIndex = 0;
+    this.solveTimeMs = null;
+    this.solverMessage = '';
+    this.activeAc3Cell = null;
+    this.cdr.detectChanges();
+
+    this.sudokuService.validateBoard(this.initialBoard).subscribe({
       next: (res) => {
+        if (loadId !== this.puzzleLoadId) return;
         this.isBoardValid = res.valid;
         this.validationMessage = res.message;
         this.cdr.detectChanges();
-        if (res.valid) this.solveWithAc3();
+        if (res.valid) {
+          this.solveWithAc3(true);
+        }
       },
       error: () => {
+        if (loadId !== this.puzzleLoadId) return;
         this.validationMessage = 'Could not validate the board with the backend.';
         this.isBoardValid = false;
         this.cdr.detectChanges();
